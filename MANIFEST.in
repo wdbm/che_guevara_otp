@@ -1,1 +1,7 @@
-recursive-include che_guevara_otp/data *
+include LICENSE
+include README.md
+include *.png
+recursive-include che_guevara_otp/data *.desktop *.svg
+prune tests
+global-exclude *.py[cod]
+global-exclude .secrets* .salt*

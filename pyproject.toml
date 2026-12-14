@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "che_guevara_otp"
+dynamic = ["version"]
+description = "HOTP and TOTP library with a PIN-unlocked encrypted terminal authenticator."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [
+    {name = "William Breaden Madden", email = "wbm@protonmail.ch"},
+]
+keywords = ["otp", "totp", "hotp", "authenticator", "terminal"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+]
+dependencies = [
+    "docopt>=0.6.2",
+    "cryptography>=41",
+    "PyYAML>=6",
+    "william_blake_crypto>=2019.4.3.617",
+]
+
+[project.optional-dependencies]
+dev = ["build>=1.2.2", "twine>=6.0"]
+
+[project.urls]
+Homepage = "https://github.com/wdbm/che_guevara_otp"
+Repository = "https://github.com/wdbm/che_guevara_otp.git"
+Issues = "https://github.com/wdbm/che_guevara_otp/issues"
+
+[project.scripts]
+che_guevara_otp = "che_guevara_otp.cli:main"
+
+[tool.setuptools]
+packages = ["che_guevara_otp", "che_guevara_otp.data"]
+include-package-data = true
+
+[tool.setuptools.dynamic]
+version = {attr = "che_guevara_otp.__version__"}
+
+[tool.setuptools.package-data]
+"che_guevara_otp.data" = ["*.desktop", "*.svg"]

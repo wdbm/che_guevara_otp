@@ -6,7 +6,7 @@ HOTP and TOTP library with a terminal authenticator that unlocks encrypted accou
 
 This module generates one-time passcodes based on a counter or time, using a secret key assumed known by server and client. Counter-based passcodes are hash-based one-time passcodes (HOTP), defined in [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226). Time-based one-time passcodes (TOTP) are defined in [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238).
 
-For HOTP, the pseudorandom function is HMAC-SHA1 and the associated counter should be incremented after each passcode generation. TOTP is HOTP with a time-derived counter. A common validity interval is 30 seconds. This implementation produces six-digit codes.
+Six-digit codes are generated using HMAC-SHA512 by default. Select the algorithm specified by the issuing service. RFC 4226 HOTP uses HMAC-SHA1 and the counter should be incremented after each passcode generation. TOTP uses a time-derived counter with a default interval of 30 seconds.
 
 ## Setup
 
@@ -54,6 +54,19 @@ The launcher uses that environment directly, so activation is not required when 
 
 ## Usage
 
+### Open existing Fernet accounts
+
+To convert an existing Fernet account file and matching salt, specify two unused output paths. The following commands read the default source files and display the converted accounts using the original SHA-1 algorithm.
+
+```Bash
+che_guevara_otp --migrate --new-secrets-file=accounts.enc --new-salt-file=accounts.salt.b64
+che_guevara_otp --secrets-file=accounts.enc --salt-file=accounts.salt.b64 --algorithm=sha1
+```
+
+Specify the existing PIN at each prompt. If the source files are elsewhere, specify their paths with `--secrets-file` and `--salt-file` on the migration command. The source files are preserved. Keep the new pair together and verify the codes before retiring the old pair. Both copies contain the same account secrets.
+
+The OTP algorithm is independent of file encryption. Use `--algorithm=sha1` on every launch for SHA-1 accounts, including the desktop launcher command. Changing to SHA-512 without changing the service configuration produces different codes. For accounts with different algorithms, use separate files and displays.
+
 ### Create encrypted accounts
 
 ```Bash
@@ -83,7 +96,7 @@ Missile Emporium: YYYYYYYYYYYYYYYYYYYYYYYY
 che_guevara_otp
 ```
 
-Specify the PIN at the hidden prompt. Naturally sorted accounts, six-digit codes and a refresh countdown are displayed. All accounts use the same time counter and interval.
+Specify the PIN at the hidden prompt. Naturally sorted accounts, six-digit codes and a refresh countdown are displayed. All accounts use the same algorithm, time counter and interval. The active algorithm is shown above the codes.
 
 ![Time-based passcodes displayed at a terminal](https://raw.githubusercontent.com/wdbm/che_guevara_otp/master/che_guevara_otp.png)
 
@@ -107,6 +120,7 @@ che_guevara_otp --secrets-file=accounts.enc --salt-file=accounts.salt.b64 --once
 |------------|------------------------------------------------------------|
 |`Ctrl+C`    |Close the display or cancel input.                          |
 |`--create`  |Request accounts and a PIN, then create new encrypted files.|
+|`--migrate` |Convert Fernet accounts to two new files using the same PIN.|
 |`--once`    |Print current codes and remaining validity, then exit.      |
 |`--no-clear`|Append refreshed tables without replacing terminal contents.|
 |`--help`    |Show the opening banner, usage and options.                 |
@@ -118,13 +132,14 @@ che_guevara_otp --secrets-file=accounts.enc --salt-file=accounts.salt.b64 --once
 |---------------------|----------------------------------------|------------------------------------------------------------------------|
 |`--secrets-file=PATH`|`~/.config/che_guevara_otp/.secrets.enc`|Select the encrypted YAML account file.                                 |
 |`--salt-file=PATH`   |`~/.config/che_guevara_otp/.salt.b64`   |Select its matching base64 salt.                                        |
+|`--algorithm=NAME`   |`sha512`                                |Select `sha1`, `sha256` or `sha512` for all accounts.                   |
 |`--interval=SECONDS` |`30`                                    |Set a positive whole-number interval matching the account configuration.|
 
 Relative paths are resolved from the working directory and tilde expansion is supported. The salt must contain at least 16 decoded bytes.
 
 ### PIN and storage protection
 
-PBKDF2-HMAC-SHA256 with 200000 iterations derives a Fernet key from the PIN and stored salt. Decrypted secrets are not written to disk by the application.
+PBKDF2-HMAC-SHA512 with 200000 iterations derives a 256-bit AES-GCM key from the PIN and a random salt. Only explicit Fernet migration uses PBKDF2-HMAC-SHA256 to unlock the source file. Decrypted secrets are not written to disk by the application.
 
 Python does not guarantee secure memory erasure and a six-digit PIN has only one million possible values. Possession of the encrypted account file and salt permits offline guessing, so additional protection such as encrypted storage is assumed.
 
@@ -138,16 +153,15 @@ HOTP passcodes can be generated using a shared base32 secret and an increasing c
 >>> for nonce in range(3):
 ...     print(che_guevara_otp.HOTP(secret=secret, nonce=nonce))
 ...
-561452
-686073
-840123
+223618
+231314
+835216
 ```
 
-TOTP passcodes use a default interval of 30 seconds:
+TOTP passcodes use a default interval of 30 seconds. Both functions accept an `algorithm` keyword argument. For example, a service using SHA-1 would require the following call.
 
 ```Python
 >>> import che_guevara_otp
 >>> secret = "XXXXXXXXXXXXXXXX"
->>> print(che_guevara_otp.TOTP(secret=secret))
-826402
+>>> code = che_guevara_otp.TOTP(secret=secret, algorithm="sha1")
 ```

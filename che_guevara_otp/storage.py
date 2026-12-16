@@ -9,12 +9,14 @@ import base64
 import binascii
 import hashlib
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 
-from cryptography.fernet import InvalidToken
-import william_blake_crypto as wbc
 import yaml
+from cryptography.exceptions import InvalidTag
+from cryptography.fernet import InvalidToken
+
+import william_blake_crypto as wbc
 
 PBKDF2_ITERATIONS  = 200000
 CODE_LENGTH        = 6
@@ -38,12 +40,16 @@ def read_salt(path: Path) -> bytes:
 
 def derive_key(code: str, salt: bytes) -> bytes:
     """
-    Derive a Fernet key using the stored salt and a six-digit ASCII PIN.
+    Derive an AES-256 key using the stored salt and a six-digit ASCII PIN.
     """
+    return _derive_key(code, salt, "sha512")
+
+
+def _derive_key(code: str, salt: bytes, digest: str) -> bytes:
     if not re.fullmatch(rf"[0-9]{{{CODE_LENGTH}}}", code):
         raise ValueError(f"PIN must contain exactly {CODE_LENGTH} digits (0-9)")
     key_material = hashlib.pbkdf2_hmac(
-        "sha256", code.encode("ascii"), salt, PBKDF2_ITERATIONS, dklen=32
+        digest, code.encode("ascii"), salt, PBKDF2_ITERATIONS, dklen=32
     )
     return base64.urlsafe_b64encode(key_material)
 
@@ -85,12 +91,37 @@ def load_secrets(enc_path: Path, key: bytes) -> dict[str, str]:
         raise FileNotFoundError(f"encrypted secrets file not found at {enc_path}")
     try:
         content = wbc.encrypted_file_to_yaml(key=key, filepath=str(enc_path))
-    except InvalidToken as error:
-        raise ValueError("incorrect PIN or damaged encrypted secrets file") from error
-    except (yaml.YAMLError, UnicodeError) as error:
-        # YAML parser messages can include decrypted content.
-        raise ValueError("secrets file must contain an encrypted UTF-8 YAML mapping") from error
+    except InvalidTag as error:
+        raise ValueError(
+            "incorrect PIN or damaged encrypted secrets file. "
+            "For a Fernet store, use --migrate with separate output paths"
+        ) from error
+    except (yaml.YAMLError, UnicodeError):
+        raise ValueError("secrets file must contain an encrypted UTF-8 YAML mapping") from None
     return validate_secrets(content)
+
+
+def migrate_store(
+    code: str,
+    secrets_path: Path,
+    salt_path: Path,
+    new_secrets_path: Path,
+    new_salt_path: Path,
+) -> None:
+    """
+    Authenticate a Fernet store and create a separate AES-256-GCM store.
+
+    Retain the PIN and generate a fresh salt. Only migration uses SHA-256.
+    """
+    key = _derive_key(code, read_salt(salt_path), "sha256")
+    try:
+        content = wbc.read_fernet_yaml(key=key, filepath=secrets_path)
+    except InvalidToken as error:
+        raise ValueError("incorrect PIN or invalid Fernet account file") from error
+    except (yaml.YAMLError, UnicodeError):
+        # YAML parser messages can include decrypted content.
+        raise ValueError("secrets file must contain an encrypted UTF-8 YAML mapping") from None
+    create_store(content, code, new_secrets_path, new_salt_path)
 
 
 def create_store(content: dict[str, str], code: str, secrets_path: Path, salt_path: Path) -> None:

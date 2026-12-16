@@ -33,37 +33,57 @@
 
 Usage:
     che_guevara_otp [--secrets-file=PATH] [--salt-file=PATH] [--interval=SECONDS]
-                   [--once] [--no-clear]
+                   [--algorithm=NAME] [--once] [--no-clear]
     che_guevara_otp --create [--secrets-file=PATH] [--salt-file=PATH]
+    che_guevara_otp --migrate --new-secrets-file=PATH --new-salt-file=PATH
+                    [--secrets-file=PATH] [--salt-file=PATH]
     che_guevara_otp (-h | --help)
     che_guevara_otp --version
 
 Options:
-    -h --help             Show usage and options.
-    --version             Show the application version.
-    --create              Create an encrypted account file and salt.
-    --secrets-file=PATH   Encrypted YAML file (default: see below).
-    --salt-file=PATH      Base64 salt file (default: see below).
-    --interval=SECONDS    Code validity interval [default: 30].
-    --once                Display current codes once and exit.
-    --no-clear            Append updates instead of replacing the display.
+    -h --help                Show usage and options.
+    --version                Show the application version.
+    --create                 Create an encrypted account file and salt.
+    --migrate                Copy a Fernet store to new AES-256-GCM files.
+    --new-secrets-file=PATH  Unused path for migrated accounts.
+    --new-salt-file=PATH     Unused path for the new salt.
+    --algorithm=NAME         OTP hash for all accounts: sha1, sha256 or sha512 [default: sha512].
+    --secrets-file=PATH      Encrypted YAML file (default: see below).
+    --salt-file=PATH         Base64 salt file (default: see below).
+    --interval=SECONDS       Code validity interval [default: 30].
+    --once                   Display current codes once and exit.
+    --no-clear               Append updates instead of replacing the display.
 
 Default files are ~/.config/che_guevara_otp/.secrets.enc and .salt.b64.
 """
 
-from dataclasses import dataclass
 import getpass
 import os
-from pathlib import Path
 import re
 import sys
 import time
 import warnings
+from dataclasses import dataclass
+from pathlib import Path
 
 from docopt import docopt
 
-from . import HOTP, __VERSION__, natural_sort_list
-from .storage import CODE_LENGTH, create_store, derive_key, load_secrets, read_salt, validate_secrets
+from . import (
+    __VERSION__,
+    DEFAULT_ALGORITHM,
+    HOTP,
+    natural_sort_list,
+    normalise_algorithm,
+)
+from .storage import (
+    CODE_LENGTH,
+    create_store,
+    derive_key,
+    load_secrets,
+    migrate_store,
+    read_salt,
+    validate_secrets,
+)
 
 DEFAULT_INTERVAL       = 30
 DISPLAY_POLL_SECONDS   = 0.2
@@ -80,6 +100,8 @@ class Configuration:
     once: bool
     clear_terminal: bool
     create_requested: bool
+    algorithm: str
+    migration_paths: tuple[Path, Path] | None
 
 
 def parse_args(arguments: list[str] | None = None) -> Configuration:
@@ -98,6 +120,12 @@ def parse_args(arguments: list[str] | None = None) -> Configuration:
     def resolve_path(option: str, default_path: Path) -> Path:
         return Path(options[option]).expanduser() if options[option] is not None else default_path
 
+    migration_paths = None
+    if options["--migrate"]:
+        migration_paths = (
+            Path(options["--new-secrets-file"]).expanduser(),
+            Path(options["--new-salt-file"]).expanduser(),
+        )
     return Configuration(
         secrets_path=resolve_path("--secrets-file", DEFAULT_SECRETS_PATH),
         salt_path=resolve_path("--salt-file", DEFAULT_SALT_PATH),
@@ -105,6 +133,8 @@ def parse_args(arguments: list[str] | None = None) -> Configuration:
         once=options["--once"],
         clear_terminal=not options["--no-clear"],
         create_requested=options["--create"],
+        algorithm=normalise_algorithm(options["--algorithm"]),
+        migration_paths=migration_paths,
     )
 
 
@@ -161,7 +191,9 @@ def create_accounts(configuration: Configuration) -> None:
         accounts.clear()
 
 
-def render_accounts(secrets: dict[str, str], cycle: int) -> str:
+def render_accounts(
+    secrets: dict[str, str], cycle: int, algorithm: str = DEFAULT_ALGORITHM
+) -> str:
     """
     Render naturally sorted accounts using one shared time counter.
     """
@@ -169,7 +201,7 @@ def render_accounts(secrets: dict[str, str], cycle: int) -> str:
     width = max(len("Account"), *(len(name) for name in names))
     lines = [f"{'Account':<{width}}  Code", f"{'-' * width}  ------"]
     for name in names:
-        code = HOTP(secret=secrets[name], nonce=cycle)
+        code = HOTP(secret=secrets[name], nonce=cycle, algorithm=algorithm)
         lines.append(f"{name:<{width}}  {code}")
     return "\n".join(lines)
 
@@ -179,6 +211,7 @@ def display_totp(
     interval: int = DEFAULT_INTERVAL,
     clear_terminal: bool = True,
     once: bool = False,
+    algorithm: str = DEFAULT_ALGORITHM,
 ) -> None:
     """
     Display codes with a countdown and restore the terminal when interrupted.
@@ -205,8 +238,8 @@ def display_totp(
                     sys.stdout.write("\033[2J\033[H")
                 elif previous_cycle is not None:
                     print()
-                print(f"che_guevara_otp | {len(secrets)} account(s) | {interval} s interval\n")
-                print(render_accounts(secrets, cycle))
+                print(f"che_guevara_otp | {len(secrets)} account(s) | {interval} s interval | HMAC-{algorithm.upper()}\n")
+                print(render_accounts(secrets, cycle, algorithm))
                 if interactive:
                     print()
                 previous_cycle = cycle
@@ -237,6 +270,16 @@ def main(arguments: list[str] | None = None) -> int:
         if configuration.create_requested:
             create_accounts(configuration)
             return 0
+        if configuration.migration_paths is not None:
+            new_secrets, new_salt = configuration.migration_paths
+            migrate_store(
+                request_code(), configuration.secrets_path, configuration.salt_path,
+                new_secrets, new_salt,
+            )
+            print(f"Encrypted accounts saved at {new_secrets}")
+            print(f"Salt saved at {new_salt}")
+            print("Use --algorithm sha1 to reproduce the original codes.")
+            return 0
         salt = read_salt(configuration.salt_path)
         # Check access before requesting the PIN, without decrypting the file.
         with configuration.secrets_path.open("rb"):
@@ -249,6 +292,7 @@ def main(arguments: list[str] | None = None) -> int:
         display_totp(
             secrets, configuration.interval_seconds,
             clear_terminal=configuration.clear_terminal, once=configuration.once,
+            algorithm=configuration.algorithm,
         )
         return 0
     except KeyboardInterrupt:

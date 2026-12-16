@@ -28,7 +28,7 @@ dependencies = [
     "docopt>=0.6.2",
     "cryptography>=41",
     "PyYAML>=6",
-    "william_blake_crypto>=2019.4.3.617",
+    "william_blake_crypto>=2026.12.15.1952",
 ]
 
 [project.optional-dependencies]

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 
 """
 ################################################################################
@@ -35,39 +34,59 @@
 """
 
 import base64
-import hashlib
 import hmac
 import re
 import struct
 import time
 
-__version__ = "2026.12.14.2006"
+__version__ = "2026.12.15.1952"
 __VERSION__ = __version__
 
 
-def HOTP(secret: str, nonce: int = 0, leading_zeros: bool = True) -> str | int:
+DEFAULT_ALGORITHM = "sha512"
+
+
+def normalise_algorithm(algorithm: str) -> str:
+    """Return a supported HMAC digest name."""
+    name = algorithm.lower()
+    if name not in ("sha1", "sha256", "sha512"):
+        raise ValueError("select sha1, sha256 or sha512 for the OTP algorithm")
+    return name
+
+
+def HOTP(
+    secret: str,
+    nonce: int = 0,
+    leading_zeros: bool = True,
+    algorithm: str = DEFAULT_ALGORITHM,
+) -> str | int:
     """
-    Return a six-digit HMAC-SHA1 passcode for a non-negative counter. Return an
-    integer when `leading_zeros` is false, otherwise return all all six digits
-    as a string. The secret is a padded base32 string.
+    Return a six-digit counter-based passcode for a padded base32 secret.
+
+    Specify `sha1` for RFC 4226. Return an integer when `leading_zeros` is false.
     """
     if not isinstance(nonce, int) or not 0 <= nonce < 2 ** 64:
         raise ValueError("counter must be an integer between 0 and 2**64 - 1")
+    algorithm = normalise_algorithm(algorithm)
     key = base64.b32decode(secret, casefold=True)
     message = struct.pack(">Q", nonce)
-    digest = hmac.new(key, message, hashlib.sha1).digest()
+    digest = hmac.digest(key, message, algorithm)
     offset = digest[-1] & 15
     code = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7fffffff) % 1000000
     return str(code).zfill(6) if leading_zeros else code
 
 
-def TOTP(secret: str, interval: int = 30, leading_zeros: bool = True) -> str | int:
-    """
-    Return a time-based passcode for a positive whole-number interval.
-    """
+def TOTP(
+    secret: str,
+    interval: int = 30,
+    leading_zeros: bool = True,
+    algorithm: str = DEFAULT_ALGORITHM,
+) -> str | int:
+    """Return a time-based passcode for a positive whole-number interval."""
     if not isinstance(interval, int) or interval <= 0:
         raise ValueError("interval must be a positive whole number of seconds")
-    return HOTP(secret, nonce=int(time.time()) // interval, leading_zeros=leading_zeros)
+    return HOTP(secret, nonce=int(time.time()) // interval,
+                leading_zeros=leading_zeros, algorithm=algorithm)
 
 
 def natural_sort_list(values: list[str]) -> list[str]:
